@@ -11,16 +11,18 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Build OrbQuest Bot APK
         run: |
+          mkdir -p "$ANDROID_HOME/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\nd56f5187479451eabf01fb78af6dfcb131a6481e\n" > "$ANDROID_HOME/licenses/android-sdk-license"
+
           mkdir -p app/src/main/res/xml app/src/main/java/com/bot/orbquest
+
           cat << 'EOF' > gradle.properties
           android.useAndroidX=true
           org.gradle.jvmargs=-Xmx2048m
           EOF
+
           cat << 'EOF' > settings.gradle
           pluginManagement {
               repositories {
@@ -39,11 +41,13 @@ jobs:
           rootProject.name = "OrbQuestBot"
           include ':app'
           EOF
+
           cat << 'EOF' > build.gradle
           plugins {
               id 'com.android.application' version '8.1.4' apply false
           }
           EOF
+
           cat << 'EOF' > app/build.gradle
           plugins {
               id 'com.android.application'
@@ -64,6 +68,7 @@ jobs:
               }
           }
           EOF
+
           cat << 'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -93,6 +98,7 @@ jobs:
               </application>
           </manifest>
           EOF
+
           cat << 'EOF' > app/src/main/res/xml/service_config.xml
           <?xml version="1.0" encoding="utf-8"?>
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
@@ -102,6 +108,7 @@ jobs:
               android:canRetrieveWindowContent="true"
               android:notificationTimeout="100" />
           EOF
+
           cat << 'EOF' > app/src/main/java/com/bot/orbquest/MainActivity.java
           package com.bot.orbquest;
           import android.app.Activity;
@@ -150,6 +157,7 @@ jobs:
               }
           }
           EOF
+
           cat << 'EOF' > app/src/main/java/com/bot/orbquest/BotService.java
           package com.bot.orbquest;
           import android.accessibilityservice.AccessibilityService;
@@ -331,7 +339,7 @@ jobs:
               @Override public void onInterrupt() {}
           }
           EOF
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+
           curl -fL https://services.gradle.org/distributions/gradle-8.2-bin.zip -o gradle.zip
           unzip -q gradle.zip
           ./gradle-8.2/bin/gradle assembleDebug --no-daemon
