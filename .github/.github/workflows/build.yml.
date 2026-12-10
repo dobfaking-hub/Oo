@@ -1,0 +1,213 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tulis kode
+        run: |
+          mkdir -p app/src/main/java/com/bot/orb app/src/main/res/xml
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+            namespace 'com.bot.orb'
+            compileSdk 34
+            defaultConfig { applicationId 'com.bot.orb'; minSdk 30; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+           <application android:label="Orb Bot">
+            <activity android:name=".Main" android:exported="true">
+             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+            </activity>
+            <service android:name=".Bot" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+             <meta-data android:name="android.accessibilityservice" android:resource="@xml/bot"/>
+            </service>
+           </application>
+          </manifest>
+          EOF
+          cat > app/src/main/res/xml/bot.xml <<'EOF'
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+           android:accessibilityEventTypes="typeWindowStateChanged"
+           android:accessibilityFeedbackType="feedbackGeneric"
+           android:canRetrieveWindowContent="true"
+           android:canPerformGestures="true"
+           android:canTakeScreenshot="true"/>
+          EOF
+          cat > app/src/main/java/com/bot/orb/Main.java <<'EOF'
+          package com.bot.orb;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.widget.Button;
+
+          public class Main extends Activity {
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              Button btn = new Button(this);
+              btn.setText("Aktifkan Orb Bot di Aksesibilitas\n\nLalu buka Orb Quest dan tekan tombol MULAI");
+              btn.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+              setContentView(btn);
+            }
+          }
+          EOF
+          cat > app/src/main/java/com/bot/orb/Bot.java <<'EOF'
+          package com.bot.orb;
+          import android.accessibilityservice.*;
+          import android.graphics.*;
+          import android.os.*;
+          import android.view.*;
+          import android.view.accessibility.*;
+          import android.widget.*;
+          import java.util.*;
+
+          public class Bot extends AccessibilityService {
+            final Handler h = new Handler(Looper.getMainLooper());
+            Button btn; String target; boolean on; int fails; float lastX = -1, lastY = -1;
+            int session;
+
+            protected void onServiceConnected() {
+              btn = new Button(this); btn.setText("MULAI");
+              WindowManager.LayoutParams p = new WindowManager.LayoutParams(-2, -2,
+                  WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                  WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+              p.gravity = Gravity.TOP | Gravity.END; p.y = 150;
+              btn.setOnClickListener(v -> { if (on) stop(); else start(); });
+              getSystemService(WindowManager.class).addView(btn, p);
+            }
+
+            String front() {
+              AccessibilityNodeInfo n = getRootInActiveWindow();
+              return n == null || n.getPackageName() == null ? "" : n.getPackageName().toString();
+            }
+
+            /* Kunci ke app yang terbuka saat MULAI ditekan. Home/sistem/bot ditolak. */
+            void start() {
+              on = true; btn.setText("STOP"); int id = ++session;
+              h.postDelayed(() -> {
+                if (!on || id != session) return;
+                target = front();
+                android.content.Intent home = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .addCategory(android.content.Intent.CATEGORY_HOME);
+                android.content.pm.ResolveInfo r = getPackageManager().resolveActivity(home, 0);
+                String launcher = r == null ? "" : r.activityInfo.packageName;
+                if (target.isEmpty() || target.equals(getPackageName()) || target.equals(launcher)
+                    || target.contains("systemui") || target.contains("settings")) {
+                  Toast.makeText(this, "Buka Orb Quest dulu", Toast.LENGTH_SHORT).show(); stop(); return;
+                }
+                fails = 0; lastX = -1; loop(id);
+              }, 800);
+            }
+
+            void stop() { on = false; session++; if (btn != null) btn.setText("MULAI"); }
+
+            boolean allowed() {
+              if (!on) return false;
+              if (!front().equals(target)) { stop(); return false; }
+              return true;
+            }
+
+            void loop(int id) {
+              if (id != session || !allowed()) return;
+              takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
+                public void onSuccess(ScreenshotResult s) {
+                  Bitmap hw = Bitmap.wrapHardwareBuffer(s.getHardwareBuffer(), s.getColorSpace());
+                  Bitmap full = hw.copy(Bitmap.Config.ARGB_8888, false);
+                  s.getHardwareBuffer().close();
+                  float k = full.getWidth() / 360f;
+                  Bitmap small = Bitmap.createScaledBitmap(full, 360, (int) (full.getHeight() / k), true);
+                  if (id == session && allowed()) play(small, k);
+                  h.postDelayed(() -> loop(id), 1600);
+                }
+                public void onFailure(int e) { h.postDelayed(() -> loop(id), 1600); }
+              });
+            }
+
+            static float[] hsv(int c) { float[] v = new float[3]; Color.colorToHSV(c, v); return v; }
+
+            static boolean same(float[] a, float[] b) {
+              float d = Math.abs(a[0] - b[0]); d = Math.min(d, 360 - d);
+              return d < 14 && Math.abs(a[1] - b[1]) < .3f && b[2] > .5f;
+            }
+
+            /* Bola punya kilau terang di kiri atas; latar polos tidak. */
+            static boolean glint(Bitmap b, int x, int y, float s) {
+              for (int dy = -13; dy <= -4; dy += 3)
+                for (int dx = -13; dx <= -4; dx += 3) {
+                  float[] v = hsv(b.getPixel(x + dx, y + dy));
+                  if (v[2] > .85f && v[1] < s - .25f) return true;
+                }
+              return false;
+            }
+
+            void play(Bitmap b, float k) {
+              int w = b.getWidth(), hh = b.getHeight(); float R = 20;
+              List<float[]> cand = new ArrayList<>();
+              for (int y = (int) (hh * .12f); y < hh * .92f; y += 3)
+                for (int x = 20; x < w - 20; x += 3) {
+                  if (x > w * .74f && y > hh * .84f) continue; // tombol Tools
+                  float[] c = hsv(b.getPixel(x, y));
+                  if (c[1] < .38f || c[2] < .55f) continue;
+                  int hit = 1, all = 1;
+                  for (float rr : new float[]{.45f, .8f})
+                    for (int a = 0; a < 12; a++, all++)
+                      if (same(c, hsv(b.getPixel((int) (x + R * rr * Math.cos(a * Math.PI / 6)),
+                          (int) (y + R * rr * Math.sin(a * Math.PI / 6)))))) hit++;
+                  float sc = hit / (float) all;
+                  if (sc >= .72f && glint(b, x, y, c[1])) cand.add(new float[]{x, y, c[0], sc});
+                }
+              cand.sort((p, q) -> Float.compare(q[3], p[3]));
+              List<float[]> orbs = new ArrayList<>();
+              for (float[] c : cand) {
+                boolean near = false;
+                for (float[] o : orbs) if (Math.hypot(c[0] - o[0], c[1] - o[1]) < R * 1.6f) near = true;
+                if (!near) orbs.add(c);
+              }
+              if (orbs.size() < 6) return;
+              List<List<float[]>> groups = new ArrayList<>();
+              Set<float[]> seen = new HashSet<>();
+              for (float[] s : orbs) {
+                if (!seen.add(s)) continue;
+                List<float[]> g = new ArrayList<>(); g.add(s);
+                for (int i = 0; i < g.size(); i++)
+                  for (float[] o : orbs)
+                    if (Math.min(Math.abs(o[2] - s[2]), 360 - Math.abs(o[2] - s[2])) < 14 && !seen.contains(o)
+                        && Math.hypot(o[0] - g.get(i)[0], o[1] - g.get(i)[1]) < R * 2.35f) { seen.add(o); g.add(o); }
+                if (g.size() >= 2) groups.add(g);
+              }
+              if (groups.isEmpty()) return;
+              groups.sort((p, q) -> q.size() - p.size());
+              float[] t = groups.get(0).get(0);
+              // Kalau tap sebelumnya tidak mengubah papan, coba grup berikutnya
+              if (Math.hypot(t[0] * k - lastX, t[1] * k - lastY) < 20) fails++; else fails = 0;
+              t = groups.get(fails % groups.size()).get(0);
+              if (fails == 0) { lastX = t[0] * k; lastY = t[1] * k; }
+              if (!allowed()) return;
+              Path path = new Path(); path.moveTo(t[0] * k, t[1] * k);
+              dispatchGesture(new GestureDescription.Builder()
+                  .addStroke(new GestureDescription.StrokeDescription(path, 0, 60)).build(), null, null);
+            }
+
+            public void onAccessibilityEvent(AccessibilityEvent e) {}
+            public void onInterrupt() { stop(); }
+          }
+          EOF
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.7'}
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: {name: OrbBot, path: app/build/outputs/apk/debug/app-debug.apk}
+        
