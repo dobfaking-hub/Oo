@@ -1,0 +1,363 @@
+name: Build APK
+on: [push]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Generate Project Files
+        run: |
+          mkdir -p app/src/main/res/xml app/src/main/java/com/bot/orbquest
+
+          cat << 'EOF' > gradle.properties
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m
+          EOF
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "OrbQuestBot"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.1.4' apply false
+          }
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.bot.orbquest'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.bot.orbquest"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <application
+                  android:label="OrbQuest AutoAd"
+                  android:theme="@android:style/Theme.DeviceDefault.Light.DarkActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.CATEGORY_LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".BotService"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/service_config" />
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/service_config.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeAllMask"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canPerformGestures="true"
+              android:canRetrieveWindowContent="true"
+              android:notificationTimeout="100" />
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/bot/orbquest/MainActivity.java
+          package com.bot.orbquest;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          public class MainActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  LinearLayout layout = new LinearLayout(this);
+                  layout.setOrientation(LinearLayout.VERTICAL);
+                  layout.setPadding(60, 80, 60, 60);
+
+                  TextView info = new TextView(this);
+                  info.setText("1. Izinkan Tampil di Atas Aplikasi\n2. Aktifkan Aksesibilitas 'OrbQuest AutoAd'\n3. Buka Orb Quest lalu pencet GAS");
+                  info.setTextSize(16);
+                  info.setPadding(0, 0, 0, 40);
+
+                  Button btnOverlay = new Button(this);
+                  btnOverlay.setText("1. Buka Izin Overlay");
+                  btnOverlay.setOnClickListener(v -> {
+                      try {
+                          startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                  Uri.parse("package:" + getPackageName())));
+                      } catch (Exception e) {
+                          startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
+                      }
+                  });
+
+                  Button btnAccess = new Button(this);
+                  btnAccess.setText("2. Buka Izin Aksesibilitas");
+                  btnAccess.setOnClickListener(v -> {
+                      try {
+                          startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                      } catch (Exception e) {
+                          Toast.makeText(this, "Buka Pengaturan -> Aksesibilitas manual", Toast.LENGTH_LONG).show();
+                      }
+                  });
+
+                  layout.addView(info);
+                  layout.addView(btnOverlay);
+                  layout.addView(btnAccess);
+                  setContentView(layout);
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/bot/orbquest/BotService.java
+          package com.bot.orbquest;
+
+          import android.accessibilityservice.AccessibilityService;
+          import android.accessibilityservice.GestureDescription;
+          import android.graphics.Color;
+          import android.graphics.Path;
+          import android.graphics.PixelFormat;
+          import android.graphics.Rect;
+          import android.os.Build;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.util.DisplayMetrics;
+          import android.view.Gravity;
+          import android.view.WindowManager;
+          import android.view.accessibility.AccessibilityEvent;
+          import android.view.accessibility.AccessibilityNodeInfo;
+          import android.widget.Button;
+
+          public class BotService extends AccessibilityService {
+              private boolean isRunning = false;
+              private Handler handler = new Handler(Looper.getMainLooper());
+              private int phase = 0, subStep = 0, width, height;
+
+              private final float[][] orbGrid = {
+                  {0.22f, 0.50f}, {0.36f, 0.50f}, {0.50f, 0.50f}, {0.64f, 0.50f}, {0.78f, 0.50f},
+                  {0.22f, 0.62f}, {0.36f, 0.62f}, {0.50f, 0.62f}, {0.64f, 0.62f}, {0.78f, 0.62f},
+                  {0.22f, 0.72f}, {0.36f, 0.72f}, {0.50f, 0.72f}, {0.64f, 0.72f}, {0.78f, 0.72f}
+              };
+
+              // Sapuan rapat mencakup posisi X/>> di bawah status bar, notch, kanan atas, dan kiri atas
+              private final float[][] closePoints = {
+                  {0.94f, 0.040f}, {0.91f, 0.040f},
+                  {0.94f, 0.060f}, {0.91f, 0.060f},
+                  {0.94f, 0.085f}, {0.91f, 0.085f},
+                  {0.06f, 0.040f}, {0.09f, 0.040f},
+                  {0.06f, 0.065f}, {0.09f, 0.065f},
+                  {0.78f, 0.280f}
+              };
+
+              @Override
+              protected void onServiceConnected() {
+                  try {
+                      DisplayMetrics metrics = getResources().getDisplayMetrics();
+                      width = metrics.widthPixels;
+                      height = metrics.heightPixels;
+                      WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+                      Button floatBtn = new Button(this);
+                      floatBtn.setText("GAS");
+                      floatBtn.setBackgroundColor(Color.parseColor("#2E7D32"));
+                      floatBtn.setTextColor(Color.WHITE);
+
+                      WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                              WindowManager.LayoutParams.WRAP_CONTENT,
+                              WindowManager.LayoutParams.WRAP_CONTENT,
+                              WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                              WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                              PixelFormat.TRANSLUCENT);
+                      params.gravity = Gravity.TOP | Gravity.END;
+                      params.x = 20;
+                      params.y = 180;
+
+                      floatBtn.setOnClickListener(v -> {
+                          isRunning = !isRunning;
+                          if (isRunning) {
+                              floatBtn.setText("BERHENTI");
+                              floatBtn.setBackgroundColor(Color.parseColor("#C62828"));
+                              phase = 0;
+                              subStep = 0;
+                              handler.post(botLoop);
+                          } else {
+                              floatBtn.setText("GAS");
+                              floatBtn.setBackgroundColor(Color.parseColor("#2E7D32"));
+                              handler.removeCallbacks(botLoop);
+                          }
+                      });
+                      wm.addView(floatBtn, params);
+                  } catch (Exception ignored) {}
+              }
+
+              private final Runnable botLoop = new Runnable() {
+                  @Override
+                  public void run() {
+                      if (!isRunning) return;
+
+                      // Jika terlempar ke Play Store / Chrome saat iklan jalan, otomatis pencet BACK
+                      AccessibilityNodeInfo root = getRootInActiveWindow();
+                      if (root != null && root.getPackageName() != null) {
+                          String pkg = root.getPackageName().toString();
+                          if (pkg.contains("vending") || pkg.contains("chrome") || pkg.contains("browser")) {
+                              performGlobalAction(GLOBAL_ACTION_BACK);
+                              handler.postDelayed(this, 1500);
+                              return;
+                          }
+                      }
+
+                      if (phase == 0) {
+                          if (subStep < orbGrid.length) {
+                              tap(width * orbGrid[subStep][0], height * orbGrid[subStep][1]);
+                              subStep++;
+                              handler.postDelayed(this, 350);
+                          } else {
+                              subStep = 0;
+                              phase = 1;
+                              handler.postDelayed(this, 600);
+                          }
+                      } else if (phase == 1) {
+                          tap(width * 0.50f, height * 0.61f); // Tombol Klaim
+                          phase = 2;
+                          handler.postDelayed(this, 1500);
+                      } else if (phase == 2) {
+                          tap(width * 0.88f, height * 0.94f); // Kado Hadiah Ekstra Harian
+                          phase = 3;
+                          subStep = 0;
+                          handler.postDelayed(this, 33000); // Tunggu durasi video utama
+                      } else if (phase == 3) {
+                          // Coba cari tombol Close/Skip/X berdasarkan teks/deskripsi layar dulu
+                          if (!tryClickSmartClose(root)) {
+                              if (subStep < closePoints.length) {
+                                  tap(width * closePoints[subStep][0], height * closePoints[subStep][1]);
+                                  subStep++;
+                                  handler.postDelayed(this, 900);
+                              } else {
+                                  subStep = 0;
+                                  phase = 4;
+                                  handler.postDelayed(this, 5000); // Tunggu end-card 5 detik
+                              }
+                          } else {
+                              subStep = 0;
+                              phase = 4;
+                              handler.postDelayed(this, 4000);
+                          }
+                      } else {
+                          // Tahap 2: Tutup layar kedua (end-card / tombol X terakhir)
+                          tryClickSmartClose(root);
+                          if (subStep < closePoints.length) {
+                              tap(width * closePoints[subStep][0], height * closePoints[subStep][1]);
+                              subStep++;
+                              handler.postDelayed(this, 900);
+                          } else {
+                              subStep = 0;
+                              phase = 0;
+                              handler.postDelayed(this, 1500);
+                          }
+                      }
+                  }
+              };
+
+              private boolean tryClickSmartClose(AccessibilityNodeInfo node) {
+                  if (node == null) return false;
+                  CharSequence text = node.getText();
+                  CharSequence desc = node.getContentDescription();
+                  String label = ((text != null ? text.toString() : "") + " " + (desc != null ? desc.toString() : "")).toLowerCase().trim();
+
+                  if (label.equals("x") || label.equals("×") || label.equals("close") ||
+                      label.equals("tutup") || label.equals("skip") || label.equals("lewati") ||
+                      label.contains("close ad") || label.contains("dismiss")) {
+                      Rect bounds = new Rect();
+                      node.getBoundsInScreen(bounds);
+                      if (bounds.centerX() > 0 && bounds.centerY() > 0) {
+                          tap(bounds.centerX(), bounds.centerY());
+                          return true;
+                      }
+                  }
+
+                  for (int i = 0; i < node.getChildCount(); i++) {
+                      if (tryClickSmartClose(node.getChild(i))) return true;
+                  }
+                  return false;
+              }
+
+              private void tap(float x, float y) {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                      Path path = new Path();
+                      path.moveTo(x, y);
+                      GestureDescription.Builder builder = new GestureDescription.Builder();
+                      builder.addStroke(new GestureDescription.StrokeDescription(path, 0, 80));
+                      dispatchGesture(builder.build(), null, null);
+                  }
+              }
+
+              @Override public void onAccessibilityEvent(AccessibilityEvent event) {}
+              @Override public void onInterrupt() {}
+          }
+          EOF
+
+      - name: Build Debug APK
+        run: |
+          curl -sL https://services.gradle.org/distributions/gradle-8.2-bin.zip -o gradle.zip
+          unzip -q gradle.zip
+          ./gradle-8.2/bin/gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrbQuestAutoAd-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
